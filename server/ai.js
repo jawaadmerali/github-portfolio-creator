@@ -6,30 +6,197 @@
 const { GoogleGenerativeAI } = require("@google/generative-ai");
 
 let _client = null;
-function getModel() {
+let _workingModelName = null;
+
+function getClient() {
   if (!_client) {
     _client = new GoogleGenerativeAI(process.env.GEMINI_API_KEY);
   }
-  return _client.getGenerativeModel({ model: "gemini-1.5-flash" });
+  return _client;
+}
+
+function getModelCandidates() {
+  const envModel = process.env.GEMINI_MODEL?.trim();
+  const defaults = ["gemini-2.0-flash", "gemini-1.5-flash-latest", "gemini-1.5-flash"];
+  return envModel ? [envModel, ...defaults.filter((m) => m !== envModel)] : defaults;
+}
+
+function isQuotaExceededError(err) {
+  const msg = err?.message || "";
+  return msg.includes("429") && (msg.includes("Quota exceeded") || msg.includes("limit: 0"));
+}
+
+function inferCategory(repo) {
+  const langs = (repo.languages || []).map((l) => l.toLowerCase());
+  const topics = (repo.topics || []).map((t) => t.toLowerCase());
+  if (langs.some((l) => ["swift", "kotlin", "dart"].includes(l))) return "mobile";
+  if (topics.some((t) => ["ios", "android", "react-native", "flutter"].includes(t))) return "mobile";
+  if (langs.some((l) => ["python", "r", "jupyter notebook"].includes(l))) return "data-science";
+  if (topics.some((t) => ["machine-learning", "data-science", "nlp"].includes(t))) return "data-science";
+  if (langs.some((l) => ["dockerfile", "shell", "bash"].includes(l))) return "devops";
+  if (topics.some((t) => ["devops", "docker", "kubernetes", "ci-cd"].includes(t))) return "devops";
+  if (langs.some((l) => ["javascript", "typescript", "html", "css"].includes(l))) return "web-app";
+  if (topics.some((t) => ["web", "frontend", "backend", "fullstack"].includes(t))) return "web-app";
+  return "other";
+}
+
+function inferTechnologies(repo) {
+  const set = new Set();
+  if (repo.primaryLanguage) set.add(repo.primaryLanguage);
+  (repo.languages || []).forEach((lang) => set.add(lang));
+
+  const topicToTech = {
+    react: "React",
+    nextjs: "Next.js",
+    "next-js": "Next.js",
+    nodejs: "Node.js",
+    express: "Express",
+    mongodb: "MongoDB",
+    postgresql: "PostgreSQL",
+    mysql: "MySQL",
+    firebase: "Firebase",
+    tailwindcss: "Tailwind CSS",
+    docker: "Docker",
+    kubernetes: "Kubernetes",
+    graphql: "GraphQL",
+    flask: "Flask",
+    django: "Django",
+  };
+
+  for (const topic of repo.topics || []) {
+    const key = String(topic).toLowerCase();
+    if (topicToTech[key]) set.add(topicToTech[key]);
+  }
+
+  const hintText = `${repo.description || ""} ${repo.readme || ""}`.toLowerCase();
+  const hints = [
+    ["next.js", "Next.js"],
+    ["react", "React"],
+    ["typescript", "TypeScript"],
+    ["javascript", "JavaScript"],
+    ["node", "Node.js"],
+    ["express", "Express"],
+    ["mongo", "MongoDB"],
+    ["postgres", "PostgreSQL"],
+    ["tailwind", "Tailwind CSS"],
+    ["docker", "Docker"],
+  ];
+  hints.forEach(([needle, tech]) => {
+    if (hintText.includes(needle)) set.add(tech);
+  });
+
+  return [...set].slice(0, 8);
+}
+
+function buildFallbackRepo(repo) {
+  const tech = inferTechnologies(repo);
+  const category = inferCategory(repo);
+  const hasLiveDemo = Boolean((repo.homepage || "").trim());
+  const hasDescription = Boolean((repo.description || "").trim());
+  const hasTopics = (repo.topics || []).length > 0;
+  const title = repo.name
+    .replace(/[-_]+/g, " ")
+    .replace(/\b\w/g, (c) => c.toUpperCase());
+  const summary = repo.description
+    ? `${repo.description} Built as a ${category.replace("-", " ")} project with a focus on practical implementation and maintainable structure.`
+    : `Production-style ${category.replace("-", " ")} project demonstrating implementation quality, repository organization, and iterative development.`;
+
+  let impact = "";
+  if (repo.stars > 0) {
+    impact = `Demonstrates external traction with ${repo.stars} stars and ongoing developer visibility.`;
+  } else if (hasLiveDemo) {
+    impact = "Includes a live-facing deliverable suitable for showcasing product quality and UX decisions.";
+  } else if (hasTopics) {
+    impact = "Organized with clear domain topics, making the project easier to discover and evaluate.";
+  } else if (hasDescription) {
+    impact = "Captures a concrete build outcome with clear technical scope and implementation intent.";
+  } else {
+    impact = "Represents hands-on engineering execution with reproducible structure and incremental iteration.";
+  }
+
+  const highlights = [
+    `Primary stack includes ${tech.length ? tech.join(", ") : "core web technologies"}.`,
+    hasLiveDemo
+      ? "Includes a deployable/public endpoint that supports portfolio-ready demos."
+      : hasTopics
+        ? `Repository topics include ${(repo.topics || []).slice(0, 4).join(", ")}, improving context and discoverability.`
+        : "Repository structure supports extension, deployment, and team collaboration workflows.",
+  ];
+
+  return {
+    ...repo,
+    title,
+    summary,
+    impact,
+    technologies: tech.length ? tech : repo.languages || [],
+    highlights,
+    category,
+    complexityScore: Math.min(10, Math.max(3, Math.ceil((repo.size || 0) / 200))),
+    relevanceScore: 6,
+  };
+}
+
+function deriveSkillsFromRepos(repos) {
+  const allLangs = [...new Set(repos.flatMap((r) => r.languages || []))];
+  const frameworks = allLangs.filter((l) =>
+    ["React", "Next.js", "Vue", "Angular", "Node.js", "Express", "Django", "Flask"].includes(l)
+  );
+  const tools = [];
+  if (repos.some((r) => (r.homepage || "").trim())) tools.push("Deployment");
+  if (repos.some((r) => (r.topics || []).length > 0)) tools.push("GitHub Topics");
+  tools.push("Git", "REST APIs");
+
+  return {
+    languages: allLangs.slice(0, 10),
+    frameworks: frameworks.slice(0, 8),
+    tools: [...new Set(tools)].slice(0, 8),
+    databases: [],
+    concepts: ["System Design", "API Integration", "Frontend/Backend Integration"],
+  };
 }
 
 async function callGemini(prompt, maxRetries = 3) {
-  const model = getModel();
-  for (let attempt = 1; attempt <= maxRetries; attempt++) {
-    try {
-      const result = await model.generateContent(prompt);
-      return result.response.text();
-    } catch (err) {
-      const isRateLimit = err.message?.includes("429") || err.message?.includes("quota");
-      if (isRateLimit && attempt < maxRetries) {
-        const wait = attempt * 4000;
-        console.log(`Rate limited, waiting ${wait}ms before retry ${attempt + 1}...`);
-        await new Promise(r => setTimeout(r, wait));
-      } else {
+  const candidates = _workingModelName
+    ? [_workingModelName, ...getModelCandidates().filter((m) => m !== _workingModelName)]
+    : getModelCandidates();
+
+  let lastError = null;
+  for (const modelName of candidates) {
+    const model = getClient().getGenerativeModel({ model: modelName });
+    for (let attempt = 1; attempt <= maxRetries; attempt++) {
+      try {
+        const result = await model.generateContent(prompt);
+        _workingModelName = modelName;
+        return result.response.text();
+      } catch (err) {
+        lastError = err;
+        const msg = err.message || "";
+        const isRateLimit = msg.includes("429") || msg.includes("quota");
+        const isMissingModel = msg.includes("404") || msg.includes("not found for API version");
+        const isHardQuotaExceeded = isQuotaExceededError(err);
+
+        if (isMissingModel) {
+          break;
+        }
+
+        // Don't waste time retrying when quota is explicitly unavailable.
+        if (isHardQuotaExceeded) {
+          throw err;
+        }
+
+        if (isRateLimit && attempt < maxRetries) {
+          const wait = attempt * 4000;
+          console.log(`Rate limited, waiting ${wait}ms before retry ${attempt + 1}...`);
+          await new Promise((r) => setTimeout(r, wait));
+          continue;
+        }
+
         throw err;
       }
     }
   }
+
+  throw lastError || new Error("No compatible Gemini model available.");
 }
 
 async function callGeminiJSON(prompt) {
@@ -189,6 +356,7 @@ async function processPortfolio(githubData, jobDescription = "") {
 
   // Sequential with small delays to respect free tier (15 req/min)
   const analyzed = [];
+  let quotaBlocked = false;
   for (let i = 0; i < repos.length; i++) {
     const repo = repos[i];
     try {
@@ -203,17 +371,17 @@ async function processPortfolio(githubData, jobDescription = "") {
       });
     } catch (err) {
       console.error(`Failed to analyze ${repo.name}:`, err.message);
-      analyzed.push({
-        ...repo,
-        title: repo.name,
-        summary: repo.description || "No description available.",
-        impact: "",
-        technologies: repo.languages,
-        highlights: [],
-        category: "other",
-        complexityScore: 3,
-        relevanceScore: 3,
-      });
+      if (isQuotaExceededError(err)) {
+        quotaBlocked = true;
+      }
+      analyzed.push(buildFallbackRepo(repo));
+      if (quotaBlocked) {
+        // Populate the rest with deterministic fallback content so users still get a full portfolio.
+        for (let j = i + 1; j < repos.length; j++) {
+          analyzed.push(buildFallbackRepo(repos[j]));
+        }
+        break;
+      }
     }
     // ~1.5s between calls → well under 15 req/min free tier limit
     if (i < repos.length - 1) {
@@ -221,13 +389,29 @@ async function processPortfolio(githubData, jobDescription = "") {
     }
   }
 
-  const bioData = await generateBioAndSkills(profile, repos, jobDescription);
+  let bioData = {
+    tagline: `${profile.name} - GitHub developer portfolio`,
+    bio: [
+      profile.bio || `${profile.name} builds software projects across multiple repositories and ships practical software across different domains.`,
+      "This portfolio was generated in resilient fallback mode due to temporary AI quota limits, using GitHub project metadata and repository signals.",
+    ],
+    skills: deriveSkillsFromRepos(repos),
+    topSkills: [...new Set(repos.flatMap((r) => r.languages || []))].slice(0, 5),
+  };
+  if (!quotaBlocked) {
+    try {
+      bioData = await generateBioAndSkills(profile, repos, jobDescription);
+    } catch (err) {
+      if (!isQuotaExceededError(err)) throw err;
+      quotaBlocked = true;
+    }
+  }
 
   let finalRepos = analyzed;
   let jobKeywords = [];
   let requiredTech = [];
 
-  if (jobDescription?.trim()) {
+  if (jobDescription?.trim() && !quotaBlocked) {
     const targeting = await applyJobTargeting(analyzed, jobDescription);
     finalRepos = targeting.repos;
     jobKeywords = targeting.jobKeywords;
@@ -242,7 +426,7 @@ async function processPortfolio(githubData, jobDescription = "") {
 
   return {
     profile: { ...profile, ...bioData },
-    repos: finalRepos.slice(0, 6),
+    repos: finalRepos.slice(0, 12),
     allRepos: finalRepos,
     jobKeywords,
     requiredTech,

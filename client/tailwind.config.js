@@ -23,6 +23,7 @@ export default {
         surface: {
           DEFAULT: '#161622',
           raised: '#1E1E2E',
+          muted: '#242438',
           border: '#2A2A3E',
         }
       },

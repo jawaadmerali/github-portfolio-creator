@@ -90,5 +90,5 @@ app.get("*", (req, res) => {
 app.listen(PORT, () => {
   console.log(`\n🚀 Portfolio Generator running at http://localhost:${PORT}`);
   console.log(`   API: http://localhost:${PORT}/api/health`);
-  console.log(`   Frontend dev server: http://localhost:5173 (run 'npm run dev' in /client)\n`);
+  console.log(`   Web app: http://localhost:${PORT} (serves built client)\n`);
 });
