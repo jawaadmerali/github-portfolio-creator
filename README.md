@@ -1,63 +1,62 @@
-# PortfolioGen 🚀 (Gemini Edition — Free)
+# PortfolioGen
 
-AI-powered GitHub portfolio generator using **Google Gemini 1.5 Flash**.
+Turn a GitHub profile (plus optional job description + resume) into a polished portfolio site.
 
-**Free tier: 15 req/min · 1,500 req/day · No credit card required**
+This project is for people who want a good-looking personal portfolio without hand-building every section from scratch.
 
----
+## What it does
 
-## Quick Start (5 minutes)
+- Pulls profile + repo data from GitHub
+- Uses AI to write project summaries, bio, and skills
+- Can tailor output using:
+  - a target job description
+  - an uploaded resume (PDF, DOCX, TXT)
+- Generates a clean portfolio UI with editable content and PDF export
 
-### 1. Get your free Gemini API key
-1. Go to **https://aistudio.google.com/app/apikey**
-2. Sign in with Google → click "Create API Key"
-3. Copy the key — that's it, no billing setup needed
+## Quick Start
 
-### 2. (Optional but recommended) Get a GitHub token
-1. Go to **https://github.com/settings/tokens**
-2. Generate a classic token — no special scopes needed
-3. This bumps your GitHub API limit from 60 → 5,000 req/hr
-
-### 3. Install and run
+### 1) Install dependencies
 
 ```bash
-# Install backend deps
 npm install
-
-# Install frontend deps
 cd client && npm install && cd ..
-
-# Set up environment
-cp .env.example .env
-# Open .env and paste your GEMINI_API_KEY (and optional GITHUB_TOKEN)
-
-# Start the backend
-node server/index.js
-# → http://localhost:3001
-
-# In a second terminal, start the frontend
-cd client && npm run dev
-# → http://localhost:5173
 ```
 
-Open **http://localhost:5173** in your browser.
+### 2) Set environment variables
 
----
-
-## Deploying for Public Use
-
-### Render.com (free tier available)
-1. Push this repo to GitHub
-2. Go to https://render.com → New Web Service
-3. Connect your repo
-4. Set environment variables: `GEMINI_API_KEY`, `GITHUB_TOKEN`
-5. Build command: `npm install && cd client && npm install && npm run build`
-6. Start command: `node server/index.js`
-7. Deploy → get a public URL
-
-### Railway.app
 ```bash
-# Install Railway CLI
+cp .env.example .env
+```
+
+Then open `.env` and add at least:
+
+- `GEMINI_API_KEY` (required)
+- `GITHUB_TOKEN` (optional but recommended for higher GitHub API limits)
+
+### 3) Run locally
+
+In terminal 1:
+
+```bash
+node server/index.js
+```
+
+In terminal 2:
+
+```bash
+cd client && npm run dev
+```
+
+Open:
+
+- frontend: `http://localhost:5173`
+- backend health: `http://localhost:3001/api/health`
+
+## Deploy
+
+### Railway (simple)
+
+```bash
 npm install -g @railway/cli
 railway login
 railway init
@@ -65,49 +64,35 @@ railway variables set GEMINI_API_KEY=xxx GITHUB_TOKEN=xxx
 railway up
 ```
 
-### Vercel (frontend) + Railway (backend)
-Split deploy for best performance — backend on Railway, frontend on Vercel pointing to the Railway API URL.
+### Render
 
----
+Use:
 
-## Free Tier Limits
+- Build command: `npm install && cd client && npm install && npm run build`
+- Start command: `node server/index.js`
 
-| Limit | Value | What it means |
-|---|---|---|
-| Requests/minute | 15 | ~1 portfolio per minute at launch |
-| Requests/day | 1,500 | ~150 portfolios/day (10 Gemini calls each) |
-| Cost | $0 | Forever, no credit card |
+Add env vars:
 
-When you outgrow the free tier, upgrading to Gemini Pay-as-you-go costs ~$0.001 per portfolio.
-
----
+- `GEMINI_API_KEY`
+- `GITHUB_TOKEN` (optional)
 
 ## Environment Variables
 
-| Variable | Required | Where to get it |
+| Variable | Required | Notes |
 |---|---|---|
-| `GEMINI_API_KEY` | ✅ Yes | https://aistudio.google.com/app/apikey |
-| `GITHUB_TOKEN` | Recommended | https://github.com/settings/tokens |
-| `PORT` | No | Default: 3001 |
+| `GEMINI_API_KEY` | Yes | Needed for AI generation |
+| `GITHUB_TOKEN` | No | Raises GitHub API limits |
+| `PORT` | No | Defaults to `3001` |
+| `GEMINI_MODEL` | No | Optional model override |
 
----
+## Notes
 
-## Architecture
+- If AI quota is hit, the app falls back to deterministic content so portfolio generation still works.
+- Resume extraction works best with text-based PDFs or DOCX files (scanned-image PDFs may return little/no text).
 
-```
-User Input (GitHub URL + optional Job Description)
-        ↓
-[server/github.js]   GitHub REST API → profile + repos + READMEs
-        ↓
-[Quality Filter]     Remove forks, empty repos, score by activity
-        ↓
-[server/ai.js]       Gemini 1.5 Flash — 3 prompt pipeline:
-                     1. Per-repo analysis (sequential, 1.5s apart)
-                     2. Bio + skills generation
-                     3. Job targeting (if JD provided)
-        ↓
-[client/]            React + Tailwind portfolio
-                     - Edit mode (click any text)
-                     - 5 color themes
-                     - PDF export
-```
+## Tech Stack
+
+- Backend: Node.js + Express
+- Frontend: React + Vite + Tailwind
+- AI: Google Gemini
+- Integrations: GitHub API, resume parsers (PDF/DOCX/TXT)

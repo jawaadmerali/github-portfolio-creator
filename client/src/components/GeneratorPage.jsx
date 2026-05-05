@@ -1,5 +1,5 @@
 import { useState, useRef } from 'react'
-import { Github, Sparkles, Briefcase, ChevronDown, ChevronUp, Loader2, AlertCircle, Zap, Code2, Globe } from 'lucide-react'
+import { Github, Sparkles, Briefcase, ChevronDown, ChevronUp, Loader2, AlertCircle, Zap, Code2, FileText, Upload, X } from 'lucide-react'
 
 const EXAMPLE_PROFILES = [
   'https://github.com/torvalds',
@@ -11,6 +11,8 @@ export default function GeneratorPage({ onGenerated }) {
   const [githubUrl, setGithubUrl] = useState('')
   const [jobDescription, setJobDescription] = useState('')
   const [showJobField, setShowJobField] = useState(false)
+  const [showResumeField, setShowResumeField] = useState(false)
+  const [resumeFile, setResumeFile] = useState(null)
   const [status, setStatus] = useState('idle') // idle | loading | error
   const [progress, setProgress] = useState([])
   const [error, setError] = useState('')
@@ -23,10 +25,14 @@ export default function GeneratorPage({ onGenerated }) {
     setError('')
 
     try {
+      const formData = new FormData()
+      formData.append('githubUrl', githubUrl.trim())
+      formData.append('jobDescription', jobDescription)
+      if (resumeFile) formData.append('resume', resumeFile)
+
       const response = await fetch('/api/generate', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ githubUrl: githubUrl.trim(), jobDescription }),
+        body: formData,
       })
 
       const reader = response.body.getReader()
@@ -178,6 +184,56 @@ export default function GeneratorPage({ onGenerated }) {
               )}
             </div>
 
+            {/* Resume upload toggle */}
+            <div className="mb-6">
+              <button
+                onClick={() => setShowResumeField(!showResumeField)}
+                className="flex items-center gap-2 text-sm text-white/40 hover:text-white/70 transition-colors"
+              >
+                <FileText size={14} />
+                <span>Upload resume for deeper personalization</span>
+                {showResumeField ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
+              </button>
+
+              {showResumeField && (
+                <div className="mt-3 rounded-xl border border-surface-border bg-ink/70 p-4">
+                  {!resumeFile ? (
+                    <label className="flex cursor-pointer items-center justify-center gap-2 rounded-lg border border-dashed border-surface-border px-4 py-3 text-sm text-white/55 hover:border-accent/50 hover:text-white/80 transition-colors">
+                      <Upload size={14} />
+                      <span>Choose resume (PDF, DOCX, or TXT, max 5MB)</span>
+                      <input
+                        type="file"
+                        accept=".pdf,.docx,.txt,.md"
+                        className="hidden"
+                        disabled={isLoading}
+                        onChange={(e) => {
+                          const file = e.target.files?.[0]
+                          if (file) setResumeFile(file)
+                        }}
+                      />
+                    </label>
+                  ) : (
+                    <div className="flex items-center justify-between rounded-lg border border-accent/30 bg-accent/5 px-3 py-2">
+                      <div className="flex items-center gap-2 min-w-0">
+                        <FileText size={14} className="text-accent shrink-0" />
+                        <p className="text-xs font-mono text-white/75 truncate">{resumeFile.name}</p>
+                      </div>
+                      <button
+                        onClick={() => setResumeFile(null)}
+                        disabled={isLoading}
+                        className="text-white/40 hover:text-white/70 transition-colors"
+                      >
+                        <X size={14} />
+                      </button>
+                    </div>
+                  )}
+                  <p className="text-[11px] text-white/35 mt-2 font-mono">
+                    We combine GitHub + job description + resume context to generate stronger summaries and skills.
+                  </p>
+                </div>
+              )}
+            </div>
+
             {/* Generate button */}
             <button
               onClick={handleGenerate}
@@ -229,7 +285,7 @@ export default function GeneratorPage({ onGenerated }) {
 
           {/* Feature pills */}
           <div className="flex flex-wrap gap-2 justify-center mt-10">
-            {['Smart repo filtering', 'AI-written bios', 'Skills extraction', 'Job targeting', 'PDF export', 'Editable output'].map(f => (
+            {['Smart repo filtering', 'AI-written bios', 'Resume-aware tailoring', 'Job targeting', 'PDF export', 'Editable output'].map(f => (
               <span key={f} className="skill-pill text-xs">{f}</span>
             ))}
           </div>

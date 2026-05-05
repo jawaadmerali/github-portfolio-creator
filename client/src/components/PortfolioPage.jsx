@@ -276,6 +276,88 @@ function SkillsSection({ skills }) {
   )
 }
 
+function ResumeSection({ profile }) {
+  const hasExperience = Array.isArray(profile.experience) && profile.experience.length > 0
+  const hasEducation = Array.isArray(profile.education) && profile.education.length > 0
+  const hasCerts = Array.isArray(profile.certifications) && profile.certifications.length > 0
+  const hasAchievements = Array.isArray(profile.achievements) && profile.achievements.length > 0
+
+  if (!hasExperience && !hasEducation && !hasCerts && !hasAchievements) return null
+
+  return (
+    <section className="px-6 py-16 border-t border-surface-border/30">
+      <div className="max-w-6xl mx-auto">
+        <div className="flex items-center gap-4 mb-10 animate-on-scroll">
+          <div><p className="section-label">Professional Background</p><h2 className="section-title">Experience & Credentials</h2></div>
+          <div className="flex-1 h-px bg-gradient-to-r from-surface-border to-transparent" />
+        </div>
+
+        <div className="grid grid-cols-1 lg:grid-cols-3 gap-5">
+          {hasExperience && (
+            <div className="lg:col-span-2 card-base animate-on-scroll">
+              <p className="section-label mb-4">Experience</p>
+              <div className="space-y-4">
+                {profile.experience.slice(0, 5).map((exp, idx) => (
+                  <div key={`${exp.role || 'role'}-${idx}`} className="rounded-xl border border-surface-border bg-ink/40 p-4">
+                    <p className="text-white font-semibold">{exp.role || 'Role'}</p>
+                    <p className="text-accent/80 text-sm mt-0.5">{exp.company || ''} {exp.period ? `· ${exp.period}` : ''}</p>
+                    {Array.isArray(exp.highlights) && exp.highlights.length > 0 && (
+                      <ul className="mt-2 space-y-1.5">
+                        {exp.highlights.slice(0, 3).map((h, i) => (
+                          <li key={i} className="text-sm text-white/60 flex items-start gap-2">
+                            <span className="text-accent/60 mt-0.5">▸</span>
+                            <span>{h}</span>
+                          </li>
+                        ))}
+                      </ul>
+                    )}
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
+          <div className="space-y-5">
+            {hasEducation && (
+              <div className="card-base animate-on-scroll">
+                <p className="section-label mb-3">Education</p>
+                <div className="space-y-2">
+                  {profile.education.slice(0, 5).map((item, i) => (
+                    <p key={i} className="text-sm text-white/70 border-l-2 border-accent/25 pl-3">{item}</p>
+                  ))}
+                </div>
+              </div>
+            )}
+            {hasCerts && (
+              <div className="card-base animate-on-scroll">
+                <p className="section-label mb-3">Certifications</p>
+                <div className="flex flex-wrap gap-2">
+                  {profile.certifications.slice(0, 8).map((item, i) => (
+                    <span key={i} className="skill-pill">{item}</span>
+                  ))}
+                </div>
+              </div>
+            )}
+            {hasAchievements && (
+              <div className="card-base animate-on-scroll">
+                <p className="section-label mb-3">Achievements</p>
+                <ul className="space-y-1.5">
+                  {profile.achievements.slice(0, 6).map((item, i) => (
+                    <li key={i} className="text-sm text-white/65 flex items-start gap-2">
+                      <span className="text-accent/60 mt-0.5">✦</span>
+                      <span>{item}</span>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
+          </div>
+        </div>
+      </div>
+    </section>
+  )
+}
+
 export default function PortfolioPage({ data, onBack }) {
   useScrollReveal()
   const [portfolio, setPortfolio] = useState(data)
@@ -400,6 +482,8 @@ export default function PortfolioPage({ data, onBack }) {
           </div>
         </section>
       )}
+
+      <ResumeSection profile={profile} />
 
       <section className="px-6 py-20 border-t border-surface-border/30">
         <div className="max-w-2xl mx-auto text-center animate-on-scroll">

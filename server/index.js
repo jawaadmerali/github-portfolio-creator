@@ -4,6 +4,9 @@ require("dotenv").config();
 const express = require("express");
 const cors = require("cors");
 const path = require("path");
+const multer = require("multer");
+const pdfParse = require("pdf-parse");
+const mammoth = require("mammoth");
 const { fetchGitHubData } = require("./github");
 const { processPortfolio } = require("./ai");
 
@@ -12,6 +15,54 @@ const PORT = process.env.PORT || 3001;
 
 app.use(cors());
 app.use(express.json({ limit: "10mb" }));
+const upload = multer({ limits: { fileSize: 5 * 1024 * 1024 } });
+
+async function extractResumeText(file) {
+  if (!file) return "";
+  const mime = file.mimetype || "";
+  const name = (file.originalname || "").toLowerCase();
+  const looksLikePdf = mime === "application/pdf" || name.endsWith(".pdf");
+  const looksLikeDocx =
+    mime === "application/vnd.openxmlformats-officedocument.wordprocessingml.document" ||
+    name.endsWith(".docx");
+  const looksLikeText = mime.startsWith("text/") || name.endsWith(".txt") || name.endsWith(".md") || mime.includes("json") || mime.includes("xml");
+
+  if (looksLikePdf) {
+    try {
+      const parsed = await pdfParse(file.buffer);
+      return (parsed.text || "").trim();
+    } catch {
+      return "";
+    }
+  }
+
+  // txt/markdown/csv/json and other text-like uploads
+  if (looksLikeText) {
+    return file.buffer.toString("utf8").trim();
+  }
+
+  if (looksLikeDocx) {
+    try {
+      const result = await mammoth.extractRawText({ buffer: file.buffer });
+      return (result.value || "").trim();
+    } catch {
+      return "";
+    }
+  }
+
+  // Best-effort fallback for unknown mime types:
+  // 1) try PDF parsing, 2) try UTF-8 decode.
+  try {
+    const parsed = await pdfParse(file.buffer);
+    if ((parsed.text || "").trim()) return parsed.text.trim();
+  } catch {}
+
+  try {
+    return file.buffer.toString("utf8").trim();
+  } catch {}
+
+  return "";
+}
 
 // Serve the built React app in production
 app.use(express.static(path.join(__dirname, "../client/dist")));
@@ -22,8 +73,12 @@ app.get("/api/health", (req, res) => {
 });
 
 // ─── Main portfolio generation endpoint ─────────
-app.post("/api/generate", async (req, res) => {
-  const { githubUrl, jobDescription } = req.body;
+app.post("/api/generate", upload.single("resume"), async (req, res) => {
+  const githubUrl = (req.body.githubUrl || "").trim();
+  const jobDescription = req.body.jobDescription || "";
+  const inlineResumeText = req.body.resumeText || "";
+  const resumeTextFromFile = await extractResumeText(req.file);
+  const resumeText = (inlineResumeText || resumeTextFromFile || "").slice(0, 12000);
 
   if (!githubUrl) {
     return res.status(400).json({ error: "githubUrl is required" });
@@ -47,6 +102,18 @@ app.post("/api/generate", async (req, res) => {
   };
 
   try {
+    if (req.file) {
+      send("progress", { step: "resume", message: `Resume uploaded: ${req.file.originalname}` });
+      if (!resumeText) {
+        send("progress", {
+          step: "resume",
+          message: "Resume text could not be extracted (possible scanned PDF). Portfolio will use GitHub + job description only.",
+        });
+      } else {
+        send("progress", { step: "resume", message: `Resume text extracted (${resumeText.length} chars)` });
+      }
+    }
+
     send("progress", { step: "fetch", message: "Fetching GitHub profile..." });
 
     const githubData = await fetchGitHubData(githubUrl);
@@ -55,9 +122,18 @@ app.post("/api/generate", async (req, res) => {
       message: `Found ${githubData.repos.length} repositories for @${githubData.profile.login}`,
     });
 
+    if (resumeText) {
+      send("progress", { step: "resume", message: "Incorporating resume details into portfolio..." });
+    }
+
     send("progress", { step: "ai", message: "Analyzing repositories with AI..." });
 
-    const portfolio = await processPortfolio(githubData, jobDescription || "");
+    const portfolio = await processPortfolio(githubData, jobDescription || "", resumeText);
+    portfolio.meta = {
+      resumeUploaded: !!req.file,
+      resumeParsed: !!resumeText,
+      resumeChars: resumeText.length,
+    };
 
     send("progress", { step: "done", message: "Portfolio generated!" });
     send("result", portfolio);

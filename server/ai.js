@@ -155,6 +155,117 @@ function deriveSkillsFromRepos(repos) {
   };
 }
 
+function parseResumeSections(resumeText = "") {
+  const text = String(resumeText || "").replace(/\r/g, "");
+  const lines = text.split("\n").map((l) => l.trim()).filter(Boolean);
+  if (!lines.length) {
+    return { experience: [], education: [], certifications: [], achievements: [] };
+  }
+
+  const splitSection = (patterns) => {
+    const start = lines.findIndex((l) => patterns.some((p) => p.test(l.toLowerCase())));
+    if (start < 0) return [];
+    const chunk = [];
+    for (let i = start + 1; i < lines.length; i++) {
+      const low = lines[i].toLowerCase();
+      if (/^(experience|work experience|education|projects|skills|certifications|awards|achievements|summary)$/.test(low)) {
+        break;
+      }
+      chunk.push(lines[i]);
+    }
+    return chunk;
+  };
+
+  const toBullets = (arr, max = 6) =>
+    arr
+      .filter((l) => l.length > 3)
+      .map((l) => l.replace(/^[-*•]\s*/, ""))
+      .filter((l) => !/^page \d+/i.test(l))
+      .slice(0, max);
+
+  const experienceRaw = splitSection([/^experience$/, /^work experience$/, /^professional experience$/]);
+  const educationRaw = splitSection([/^education$/]);
+  const certRaw = splitSection([/^certifications$/, /^certification$/]);
+  const achievementsRaw = splitSection([/^achievements$/, /^awards$/]);
+
+  const experience = [];
+  for (let i = 0; i < experienceRaw.length; i++) {
+    const line = experienceRaw[i];
+    if (!line) continue;
+    if (i + 1 < experienceRaw.length && !experienceRaw[i + 1].startsWith("-") && experienceRaw[i].length < 120) {
+      experience.push({
+        role: line,
+        company: experienceRaw[i + 1],
+        period: "",
+        highlights: toBullets(experienceRaw.slice(i + 2, i + 5), 3),
+      });
+      i += 2;
+    }
+  }
+
+  // Heuristic fallback: detect experience-like lines by date patterns when section headers are missing.
+  if (experience.length === 0) {
+    const dateLike = /(20\d{2}|19\d{2}|present|current|jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)/i;
+    for (let i = 0; i < lines.length - 1; i++) {
+      if (dateLike.test(lines[i]) && lines[i - 1] && lines[i - 1].length < 100) {
+        experience.push({
+          role: lines[i - 1],
+          company: lines[i],
+          period: "",
+          highlights: toBullets(lines.slice(i + 1, i + 4), 3),
+        });
+      }
+      if (experience.length >= 4) break;
+    }
+  }
+
+  // Heuristic fallback: education/certs/achievements from keyword scanning across all lines.
+  const educationHeuristic = lines.filter((l) =>
+    /(university|college|b\.?s|bachelor|m\.?s|master|degree|school|gpa)/i.test(l)
+  );
+  const certHeuristic = lines.filter((l) =>
+    /(certified|certification|aws|azure|gcp|coursera|udemy|license)/i.test(l)
+  );
+  const achievementHeuristic = lines.filter((l) =>
+    /(led|built|improved|increased|reduced|launched|shipped|developed|implemented|optimized)/i.test(l)
+  );
+
+  return {
+    experience: experience.slice(0, 5),
+    education: toBullets(educationRaw, 5).length ? toBullets(educationRaw, 5) : toBullets(educationHeuristic, 5),
+    certifications: toBullets(certRaw, 5).length ? toBullets(certRaw, 5) : toBullets(certHeuristic, 5),
+    achievements: toBullets(achievementsRaw, 6).length ? toBullets(achievementsRaw, 6) : toBullets(achievementHeuristic, 6),
+  };
+}
+
+function ensureResumeFallbackSections(parsed, resumeText = "") {
+  const hasAny =
+    (parsed.experience || []).length ||
+    (parsed.education || []).length ||
+    (parsed.certifications || []).length ||
+    (parsed.achievements || []).length;
+  if (hasAny || !resumeText.trim()) return parsed;
+
+  const lines = resumeText
+    .replace(/\r/g, "")
+    .split("\n")
+    .map((l) => l.trim())
+    .filter((l) => l.length > 3)
+    .slice(0, 30);
+
+  return {
+    experience: lines.slice(0, 2).map((line) => ({
+      role: line,
+      company: "",
+      period: "",
+      highlights: [],
+    })),
+    education: lines.filter((l) => /(university|college|degree|bachelor|master|school)/i.test(l)).slice(0, 3),
+    certifications: lines.filter((l) => /(certification|certified|aws|azure|gcp)/i.test(l)).slice(0, 3),
+    achievements: lines.slice(0, 5),
+  };
+}
+
 async function callGemini(prompt, maxRetries = 3) {
   const candidates = _workingModelName
     ? [_workingModelName, ...getModelCandidates().filter((m) => m !== _workingModelName)]
@@ -208,9 +319,12 @@ async function callGeminiJSON(prompt) {
 // ─────────────────────────────────────────────
 // PROMPT 1: Analyze a single repository
 // ─────────────────────────────────────────────
-async function analyzeRepo(repo, jobDescription = "") {
+async function analyzeRepo(repo, jobDescription = "", resumeText = "") {
   const jobContext = jobDescription
     ? `\n\nTarget Job Description (tailor analysis to this role):\n${jobDescription.slice(0, 800)}`
+    : "";
+  const resumeContext = resumeText
+    ? `\n\nCandidate resume highlights:\n${resumeText.slice(0, 1500)}`
     : "";
 
   const prompt = `You are a senior software engineer writing portfolio copy for a job applicant.
@@ -229,6 +343,7 @@ README excerpt:
 ${repo.readme?.slice(0, 2000) || "(no README)"}
 ---
 ${jobContext}
+${resumeContext}
 
 Return this exact JSON shape:
 {
@@ -248,7 +363,7 @@ Return this exact JSON shape:
 // ─────────────────────────────────────────────
 // PROMPT 2: Generate user bio + skills
 // ─────────────────────────────────────────────
-async function generateBioAndSkills(profile, repos, jobDescription = "") {
+async function generateBioAndSkills(profile, repos, jobDescription = "", resumeText = "") {
   const repoSummary = repos
     .slice(0, 8)
     .map(r => `- ${r.name} [${r.primaryLanguage}] stars:${r.stars} — ${r.description || "no desc"}`)
@@ -258,6 +373,9 @@ async function generateBioAndSkills(profile, repos, jobDescription = "") {
 
   const jobContext = jobDescription
     ? `\nTarget role context:\n${jobDescription.slice(0, 600)}`
+    : "";
+  const resumeContext = resumeText
+    ? `\nResume context:\n${resumeText.slice(0, 1800)}`
     : "";
 
   const prompt = `You are a professional tech recruiter writing a developer portfolio bio.
@@ -278,6 +396,7 @@ ${repoSummary}
 
 Languages seen across repos: ${allLangs.join(", ")}
 ${jobContext}
+${resumeContext}
 
 Return this exact JSON shape:
 {
@@ -290,7 +409,18 @@ Return this exact JSON shape:
     "databases": ["databases and storage"],
     "concepts": ["architectural patterns, methodologies"]
   },
-  "topSkills": ["3-5 most prominent skills for the hero section"]
+  "topSkills": ["3-5 most prominent skills for the hero section"],
+  "experience": [
+    {
+      "role": "Software Engineer",
+      "company": "Company Name",
+      "period": "2022 - Present",
+      "highlights": ["achievement 1", "achievement 2"]
+    }
+  ],
+  "education": ["degree or program line"],
+  "certifications": ["certification line"],
+  "achievements": ["notable impact line"]
 }`;
 
   return callGeminiJSON(prompt);
@@ -299,7 +429,7 @@ Return this exact JSON shape:
 // ─────────────────────────────────────────────
 // PROMPT 3: Job targeting
 // ─────────────────────────────────────────────
-async function applyJobTargeting(analyzedRepos, jobDescription) {
+async function applyJobTargeting(analyzedRepos, jobDescription, resumeText = "") {
   if (!jobDescription?.trim()) return { repos: analyzedRepos, jobKeywords: [], requiredTech: [] };
 
   const repoList = analyzedRepos
@@ -311,6 +441,7 @@ You MUST respond with valid JSON only. No markdown fences, no commentary.
 
 Job Description:
 ${jobDescription.slice(0, 1200)}
+${resumeText ? `\nCandidate resume highlights:\n${resumeText.slice(0, 900)}` : ""}
 
 Developer's projects:
 ${repoList}
@@ -351,8 +482,9 @@ Return this exact JSON shape:
 // ─────────────────────────────────────────────
 // MASTER PIPELINE
 // ─────────────────────────────────────────────
-async function processPortfolio(githubData, jobDescription = "") {
+async function processPortfolio(githubData, jobDescription = "", resumeText = "") {
   const { profile, repos } = githubData;
+  const resumeData = ensureResumeFallbackSections(parseResumeSections(resumeText), resumeText);
 
   // Sequential with small delays to respect free tier (15 req/min)
   const analyzed = [];
@@ -360,7 +492,7 @@ async function processPortfolio(githubData, jobDescription = "") {
   for (let i = 0; i < repos.length; i++) {
     const repo = repos[i];
     try {
-      const analysis = await analyzeRepo(repo, jobDescription);
+      const analysis = await analyzeRepo(repo, jobDescription, resumeText);
       analyzed.push({
         ...repo,
         ...analysis,
@@ -397,10 +529,21 @@ async function processPortfolio(githubData, jobDescription = "") {
     ],
     skills: deriveSkillsFromRepos(repos),
     topSkills: [...new Set(repos.flatMap((r) => r.languages || []))].slice(0, 5),
+    experience: resumeData.experience,
+    education: resumeData.education,
+    certifications: resumeData.certifications,
+    achievements: resumeData.achievements,
   };
   if (!quotaBlocked) {
     try {
-      bioData = await generateBioAndSkills(profile, repos, jobDescription);
+      bioData = await generateBioAndSkills(profile, repos, jobDescription, resumeText);
+      bioData = {
+        ...bioData,
+        experience: Array.isArray(bioData.experience) && bioData.experience.length ? bioData.experience : resumeData.experience,
+        education: Array.isArray(bioData.education) && bioData.education.length ? bioData.education : resumeData.education,
+        certifications: Array.isArray(bioData.certifications) && bioData.certifications.length ? bioData.certifications : resumeData.certifications,
+        achievements: Array.isArray(bioData.achievements) && bioData.achievements.length ? bioData.achievements : resumeData.achievements,
+      };
     } catch (err) {
       if (!isQuotaExceededError(err)) throw err;
       quotaBlocked = true;
@@ -412,7 +555,7 @@ async function processPortfolio(githubData, jobDescription = "") {
   let requiredTech = [];
 
   if (jobDescription?.trim() && !quotaBlocked) {
-    const targeting = await applyJobTargeting(analyzed, jobDescription);
+    const targeting = await applyJobTargeting(analyzed, jobDescription, resumeText);
     finalRepos = targeting.repos;
     jobKeywords = targeting.jobKeywords;
     requiredTech = targeting.requiredTech;
